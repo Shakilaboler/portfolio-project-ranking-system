@@ -1,3 +1,5 @@
+> **Team project.** Built collaboratively during a training program. Team: [@fbwfresh](https://github.com/fbwfresh), [@josephychin](https://github.com/josephychin), [@acetaiji108](https://github.com/acetaiji108) and me. My contributions are the commits by [@Sboler](https://github.com/Sboler), my earlier GitHub account. Starter template provided by GitHub Classroom.
+
 
 ![1](https://user-images.githubusercontent.com/37349912/230755976-1dc8e0bd-38ea-473f-8175-74c2acbcc745.png)
 ![2](https://user-images.githubusercontent.com/37349912/230755979-bb13f47d-677b-4d06-ab5b-00767320fcd3.png)
