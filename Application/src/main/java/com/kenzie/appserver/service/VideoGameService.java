@@ -1,301 +1,135 @@
 package com.kenzie.appserver.service;
 
 import com.kenzie.appserver.controller.model.CreateVideoGameRequest;
-import com.kenzie.appserver.controller.model.UpdateRequest;
+import com.kenzie.appserver.controller.model.UpdateVideoGameRequest;
 import com.kenzie.appserver.controller.model.VideoGameResponse;
-import com.kenzie.appserver.repositories.VideoGameRepository;
-import com.kenzie.appserver.repositories.model.VideoGameRecord;
-import com.kenzie.appserver.service.model.Consoles;
-import com.kenzie.appserver.service.model.VideoGame;
 import com.kenzie.capstone.service.client.VideoGameServiceClient;
 import com.kenzie.capstone.service.model.VideoGameRequest;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
 
-import java.util.*;
-import java.util.stream.Collectors;
+import java.util.List;
+import java.util.Optional;
+import java.util.Random;
 
-
+/**
+ * Ranking and voting logic for the web app. Game data is stored by the Lambda service,
+ * which this class reaches through {@link VideoGameServiceClient}.
+ */
 @Service
 public class VideoGameService {
-    //TODO add the lambda functionality to the service methods whenever we get that part figured out and also add a leaderboard
-    // functionality
-    private VideoGameRepository videoGameRepository;
-    private VideoGameServiceClient videoGameServiceClient;
+    static final int TOP_LEADERBOARD_SIZE = 5;
+    static final int SUGGESTION_POOL_SIZE = 15;
 
-    public VideoGameService(VideoGameRepository videoGameRepository, VideoGameServiceClient videoGameServiceClient) {
-        this.videoGameRepository = videoGameRepository;
+    private final VideoGameServiceClient videoGameServiceClient;
+    private final Random random;
 
+    public VideoGameService(VideoGameServiceClient videoGameServiceClient, Random random) {
         this.videoGameServiceClient = videoGameServiceClient;
-
-    }
-//    public VideoGameService(VideoGameRepository videoGameRepository) {
-//        this.videoGameRepository = videoGameRepository;
-//    }
-    public VideoGameResponse addUpvote(String name){
-       VideoGameRecord record = findByName(name);
-       record.setUpwardVote(record.getUpwardVote() + 1);
-       record.setTotalVote(record.getTotalVote() + 1);
-       VideoGameRequest createVideoGameRequest = new VideoGameRequest();
-       createVideoGameRequest.setName(record.getName());
-       createVideoGameRequest.setDescription(record.getDescription());
-       createVideoGameRequest.setImage(record.getImage());
-       createVideoGameRequest.setTotalVote(record.getTotalVote());
-       createVideoGameRequest.setConsoles(record.getConsoles());
-       createVideoGameRequest.setDownwardVote(record.getDownwardVote());
-       createVideoGameRequest.setUpwardVote(record.getUpwardVote());
-       videoGameServiceClient.addVideoGame(createVideoGameRequest);
-       return toVideoGameResponse(record);
-    }
-    public VideoGameResponse addDownVote(String name){
-        VideoGameRecord record = findByName(name);
-        record.setDownwardVote(record.getDownwardVote() + 1);
-        record.setTotalVote(record.getTotalVote() + 1);
-        VideoGameRequest createVideoGameRequest = new VideoGameRequest();
-        createVideoGameRequest.setName(record.getName());
-        createVideoGameRequest.setDescription(record.getDescription());
-        createVideoGameRequest.setImage(record.getImage());
-        createVideoGameRequest.setTotalVote(record.getTotalVote());
-        createVideoGameRequest.setConsoles(record.getConsoles());
-        createVideoGameRequest.setDownwardVote(record.getDownwardVote());
-        createVideoGameRequest.setUpwardVote(record.getUpwardVote());
-        videoGameServiceClient.addVideoGame(createVideoGameRequest);
-        return toVideoGameResponse(record);
-    }
-    public VideoGameRecord findByName(String name) {
-        // Example getting data from the local repository
-
-//        VideoGameRecord dataFromDynamo = videoGameRepository
-//                .findById(name).orElse(null);
-//        return dataFromDynamo;
-try {
-    com.kenzie.capstone.service.model.VideoGameResponse responseFromLambdaClient = videoGameServiceClient.getVideoGame(name);
-    VideoGameRecord record = new VideoGameRecord();
-    record.setName(responseFromLambdaClient.getName());
-    record.setDescription(responseFromLambdaClient.getDescription());
-    record.setConsoles(responseFromLambdaClient.getConsoles());
-    record.setUpwardVote(responseFromLambdaClient.getUpwardVote());
-    record.setDownwardVote(responseFromLambdaClient.getDownwardVote());
-    record.setTotalVote(responseFromLambdaClient.getTotalVote());
-    record.setImage(responseFromLambdaClient.getImage());
-    return record;
-
-}catch (NullPointerException e){
-    return null;
-}
+        this.random = random;
     }
 
+    public Optional<VideoGameResponse> findByName(String name) {
+        return videoGameServiceClient.getVideoGame(name).map(VideoGameService::toResponse);
+    }
 
-//    public VideoGameResponse addNewVideoGame(String name, String description, Set<String> consoles) {
-//        // Example sending data to the local repository
-//
-//       // VideoGameRecord videoGame = new VideoGameRecord();
-//
-//        VideoGameRecord videoGameRecord = new VideoGameRecord();
-//        videoGameRecord.setName(name);
-//        videoGameRecord.setDescription(description);
-//        videoGameRecord.setConsoles(consoles);
-//        videoGameRecord.setDownwardVote(0);
-//        videoGameRecord.setUpwardVote(0);
-//        videoGameRecord.setVotingPercentage(0);
-//        videoGameRepository.save(videoGameRecord);
-//        //TODO the code below is how to save the videogame utilizing lambda functionality
-//        //Example sending data to the lambda
-//        // VideoGameRecord dataFromLambda = lambdaServiceClient.setVideoGameData(name,description,consoles);
-//        //videoGameRecord.setId(dataFromLambda.getId());
-//        // videoGameRecord.setName(dataFromLambda.getData());
-//
-//       // videoGameRepository.save(exampleRecord);
-//
-//        //Example example = new Example(dataFromLambda.getId(), name);
-//        return toVideoGameResponse(videoGameRecord);
-//    }
+    /** All games, A to Z. */
+    public List<VideoGameResponse> listAllVideoGames() {
+        return GameRanking.byName(fetchAll());
+    }
+
     public VideoGameResponse addNewVideoGame(CreateVideoGameRequest game) {
-        // Example sending data to the local repository
-
-        // VideoGameRecord videoGame = new VideoGameRecord();
-       // System.out.println("adding new game");
-        VideoGameRecord videoGameRecord = new VideoGameRecord();
-        videoGameRecord.setName(game.getName());
-        videoGameRecord.setDescription(game.getDescription());
-        videoGameRecord.setConsoles(game.getConsoles());
-        videoGameRecord.setDownwardVote(game.getDownwardVote());
-        videoGameRecord.setUpwardVote(game.getUpwardVote());
-        videoGameRecord.setTotalVote(game.getTotalVote());
-        videoGameRecord.setImage(game.getImage());
-       // System.out.println("before save");
-        videoGameRepository.save(videoGameRecord);
-
-        VideoGameRequest videoGameRequest = new VideoGameRequest();
-        videoGameRequest.setConsoles(game.getConsoles());
-        videoGameRequest.setDescription(game.getDescription());
-        videoGameRequest.setName(game.getName());
-        videoGameRequest.setDownwardVote(game.getDownwardVote());
-        videoGameRequest.setUpwardVote(game.getUpwardVote());
-        videoGameRequest.setTotalVote(game.getTotalVote());
-        videoGameRequest.setImage(game.getImage());
-      com.kenzie.capstone.service.model.VideoGameResponse responseFromLambdaClient = videoGameServiceClient.addVideoGame(videoGameRequest);
-
-        return toVideoGameResponse(videoGameRecord);
+        VideoGameRequest request = new VideoGameRequest();
+        request.setName(game.name().trim());
+        request.setDescription(game.description());
+        request.setConsoles(game.consoles());
+        request.setImage(game.image());
+        request.setUpwardVote(game.upwardVote());
+        request.setDownwardVote(game.downwardVote());
+        request.setTotalVote(game.upwardVote() + game.downwardVote());
+        return toResponse(videoGameServiceClient.addVideoGame(request));
     }
 
-
-    public List<VideoGameResponse> listAllVideoGames(){
-         List<com.kenzie.capstone.service.model.VideoGameResponse> videoGameResponsesList = videoGameServiceClient.getAllVideoGames();
-         List<VideoGameResponse> videoGameResponseList =  videoGameResponsesList.stream().map(response -> {
-           VideoGameResponse videoGameResponse = new VideoGameResponse();
-           videoGameResponse.setUpwardVote(response.getUpwardVote());
-           videoGameResponse.setName(response.getName());
-           videoGameResponse.setConsoles(response.getConsoles());
-           videoGameResponse.setDescription(response.getDescription());
-           videoGameResponse.setDownwardVote(response.getDownwardVote());
-           videoGameResponse.setTotalVote(response.getTotalVote());
-
-           videoGameResponse.setImage(response.getImage());
-             System.out.println(response.getImage());
-
-           return videoGameResponse;
-       }).collect(Collectors.toList());
-
-         videoGameResponseList.sort(new Comparator<VideoGameResponse>() {
-             @Override
-             public int compare(VideoGameResponse o1, VideoGameResponse o2) {
-                 return o1.getName().compareTo(o2.getName());
-             }
-         });
-
-          return videoGameResponseList;
+    /**
+     * Applies the changes in {@code update} to the game. Missing fields keep their stored value.
+     * Empty when the game does not exist.
+     */
+    public Optional<VideoGameResponse> updateVideoGame(String name, UpdateVideoGameRequest update) {
+        return videoGameServiceClient.getVideoGame(name).flatMap(current -> applyUpdate(current, update));
     }
 
-
-    public VideoGameResponse updateVideoGame(String name,UpdateRequest videoGameUpdateRequest) {
-      com.kenzie.capstone.service.model.VideoGameResponse response = videoGameServiceClient.getVideoGame(name);
-        if (response != null) {
-            VideoGameRequest videoGameRequest = new VideoGameRequest();
-            videoGameRequest.setName(name);
-            videoGameRequest.setConsoles(videoGameUpdateRequest.getConsoles());
-            videoGameRequest.setDescription(videoGameUpdateRequest.getDescription());
-            videoGameRequest.setUpwardVote(videoGameUpdateRequest.getUpwardVote());
-            videoGameRequest.setTotalVote(videoGameUpdateRequest.getTotalVote());
-            videoGameRequest.setDownwardVote(videoGameUpdateRequest.getDownwardVote());
-            videoGameRequest.setImage(videoGameUpdateRequest.getImage());
-            videoGameServiceClient.updateVideoGame(name,videoGameRequest);
-            //videoGameServiceClient.addVideoGame(videoGameRequest);
-
-            VideoGameRecord videoGameRecord = new VideoGameRecord();
-            videoGameRecord.setName(name);
-            videoGameRecord.setDescription(videoGameUpdateRequest.getDescription());
-            videoGameRecord.setConsoles(videoGameUpdateRequest.getConsoles());
-            videoGameRecord.setDownwardVote(videoGameUpdateRequest.getDownwardVote());
-            videoGameRecord.setUpwardVote(videoGameUpdateRequest.getUpwardVote());
-            videoGameRecord.setTotalVote(videoGameUpdateRequest.getTotalVote());
-            videoGameRecord.setImage(videoGameUpdateRequest.getImage());
-            videoGameRepository.save(videoGameRecord);
-
-
-            VideoGameResponse controllerResponse = new VideoGameResponse();
-            controllerResponse.setImage(videoGameRecord.getImage());
-            controllerResponse.setConsoles(videoGameRecord.getConsoles());
-            controllerResponse.setName(name);
-            controllerResponse.setTotalVote(videoGameRecord.getTotalVote());
-            controllerResponse.setUpwardVote(videoGameRecord.getUpwardVote());
-            controllerResponse.setDownwardVote(videoGameRecord.getDownwardVote());
-            controllerResponse.setDescription(videoGameRecord.getDescription());
-            return controllerResponse;
-        }else
-        throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Couldn't find the requested game.");
+    public Optional<VideoGameResponse> addUpvote(String name) {
+        return vote(name, 1, 0);
     }
 
-
-
-    public VideoGameResponse updateVideoGameDescription(String name,String description) {
-        Optional<VideoGameRecord> gameExists = videoGameRepository.findById(name);
-        if (!gameExists.isPresent()){
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Game Not Found");
-        }
-        gameExists.get().setDescription(description);
-        videoGameRepository.save(gameExists.get());
-        return toVideoGameResponse(gameExists.get());
+    public Optional<VideoGameResponse> addDownvote(String name) {
+        return vote(name, 0, 1);
     }
 
+    private Optional<VideoGameResponse> vote(String name, int up, int down) {
+        return videoGameServiceClient.getVideoGame(name).flatMap(current -> applyUpdate(current,
+                new UpdateVideoGameRequest(null, null,
+                        current.getUpwardVote() + up, current.getDownwardVote() + down, null)));
+    }
+
+    private Optional<VideoGameResponse> applyUpdate(com.kenzie.capstone.service.model.VideoGameResponse current,
+                                                    UpdateVideoGameRequest update) {
+        int up = update.upwardVote() != null ? update.upwardVote() : current.getUpwardVote();
+        int down = update.downwardVote() != null ? update.downwardVote() : current.getDownwardVote();
+
+        VideoGameRequest request = new VideoGameRequest();
+        request.setName(current.getName());
+        request.setDescription(update.description() != null ? update.description() : current.getDescription());
+        request.setConsoles(update.consoles() != null ? update.consoles() : current.getConsoles());
+        request.setImage(update.image() != null ? update.image() : current.getImage());
+        request.setUpwardVote(up);
+        request.setDownwardVote(down);
+        request.setTotalVote(up + down);
+        return videoGameServiceClient.updateVideoGame(current.getName(), request).map(VideoGameService::toResponse);
+    }
+
+    /** True when the game was deleted, false when it did not exist. */
     public boolean deleteVideoGame(String name) {
-        if (videoGameRepository.findById(name).isPresent()) {
-            videoGameRepository.delete((videoGameRepository.findById(name).get()));
-
-        }
-        boolean deleted = videoGameServiceClient.deleteVideoGame(name);
-
-        return deleted;
+        return videoGameServiceClient.deleteVideoGame(name);
     }
 
     public List<VideoGameResponse> top5RatingLeaderboard() {
-        List<VideoGameResponse> videoGameResponsesList = listAllVideoGames();
-        List<VideoGameResponse> top5 =  videoGameResponsesList.stream()
-                .sorted(Comparator.comparing(VideoGameResponse::getUpwardVote).reversed())
-                .limit(5)
-                .collect(Collectors.toList());
-        return top5;
+        return GameRanking.top(fetchAll(), TOP_LEADERBOARD_SIZE);
     }
+
     public List<VideoGameResponse> allGamesHighestToLowest() {
-        List<VideoGameResponse> videoGameResponsesList = listAllVideoGames();
-        List<VideoGameResponse> highToLow = videoGameResponsesList.stream()
-                .sorted(new Comparator<VideoGameResponse>() {
-                    @Override
-                    public int compare(VideoGameResponse o1, VideoGameResponse o2) {
-                        if (o1.getUpwardVote() == o2.getUpwardVote()){
-                            if (o1.getDownwardVote() == o2.getDownwardVote()){
-                                return o2.getName().compareTo(o1.getName());
-                            }
-                           return Integer.compare(o2.getDownwardVote(),o1.getDownwardVote());
-                        }
-                        return Integer.compare(o1.getUpwardVote(), o2.getUpwardVote());
-                    }
-                }.reversed())
-                .collect(Collectors.toList());
-        return highToLow;
+        return GameRanking.highestToLowest(fetchAll());
     }
+
     public List<VideoGameResponse> allGamesLowestToHighest() {
-        List<VideoGameResponse> videoGameResponsesList = listAllVideoGames();
-        List<VideoGameResponse> lowToHigh = videoGameResponsesList.stream()
-                .sorted(new Comparator<VideoGameResponse>() {
-                    @Override
-                    public int compare(VideoGameResponse o1, VideoGameResponse o2) {
-                        if (o1.getUpwardVote() == o2.getUpwardVote()){
-                            if(o1.getDownwardVote() == o2.getDownwardVote()){
-                                return o1.getName().compareTo(o2.getName());
-                            }
-                            return Integer.compare(o2.getDownwardVote(),o1.getDownwardVote());
-
-                        }
-                        return Integer.compare(o1.getUpwardVote(), o2.getUpwardVote());
-
-                    }
-                })
-                .collect(Collectors.toList());
-        return lowToHigh;
+        return GameRanking.lowestToHighest(fetchAll());
     }
 
-    public VideoGameResponse gamingSuggestion(){
-        Random random = new Random();
-       List<VideoGameResponse> highestToLowest =  allGamesHighestToLowest();
-       return highestToLowest.get(random.nextInt(15));
-    }
-
-    private VideoGameResponse toVideoGameResponse(VideoGameRecord record){
-        if (record == null){
-            return null;
+    /**
+     * A random pick from the top {@value #SUGGESTION_POOL_SIZE} ranked games, or from all games
+     * when there are fewer. Empty when there are no games.
+     */
+    public Optional<VideoGameResponse> gamingSuggestion() {
+        List<VideoGameResponse> pool = GameRanking.top(fetchAll(), SUGGESTION_POOL_SIZE);
+        if (pool.isEmpty()) {
+            return Optional.empty();
         }
-        VideoGameResponse videoGameResponse = new VideoGameResponse();
-        videoGameResponse.setConsoles(record.getConsoles());
-        videoGameResponse.setName(record.getName());
-        videoGameResponse.setDescription(record.getDescription());
-        videoGameResponse.setDownwardVote(record.getDownwardVote());
-        videoGameResponse.setTotalVote(record.getTotalVote());
-        videoGameResponse.setUpwardVote(record.getUpwardVote());
-        videoGameResponse.setImage(record.getImage());
-        return videoGameResponse;
+        return Optional.of(pool.get(random.nextInt(pool.size())));
     }
 
+    private List<VideoGameResponse> fetchAll() {
+        return videoGameServiceClient.getAllVideoGames().stream()
+                .map(VideoGameService::toResponse)
+                .toList();
+    }
 
+    static VideoGameResponse toResponse(com.kenzie.capstone.service.model.VideoGameResponse game) {
+        return new VideoGameResponse(
+                game.getName(),
+                game.getConsoles(),
+                game.getDescription(),
+                game.getUpwardVote(),
+                game.getDownwardVote(),
+                game.getUpwardVote() + game.getDownwardVote(),
+                game.getImage());
+    }
 }

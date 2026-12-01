@@ -38,6 +38,7 @@ public class VideoGameLambdaServiceTest {
         VideoGameRequest request = new VideoGameRequest();
         request.setName(gameName);
         request.setDescription(gameDescription);
+        request.setConsoles(Set.of("PC"));
 
         // WHEN
         VideoGameResponse response = this.videoGameService.addVideoGame(request);

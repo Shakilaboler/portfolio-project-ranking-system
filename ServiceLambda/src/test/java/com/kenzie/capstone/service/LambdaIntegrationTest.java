@@ -1,12 +1,12 @@
 package com.kenzie.capstone.service;
 
-import com.amazonaws.services.dynamodbv2.model.AmazonDynamoDBException;
 import com.kenzie.capstone.service.dao.NonCachingVideoGameDao;
 import com.kenzie.capstone.service.dao.VideoGameDao;
 import com.kenzie.capstone.service.dependency.DaoModule;
 import com.kenzie.capstone.service.exceptions.InvalidGameException;
 import com.kenzie.capstone.service.model.*;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
@@ -14,8 +14,12 @@ import org.junit.jupiter.api.TestInstance;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
 
+/**
+ * Talks to the real VideoGames table in AWS. Not part of ./gradlew test.
+ * Run with ./gradlew :ServiceLambda:integrationTest and valid AWS credentials.
+ */
+@Tag("integration")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class LambdaIntegrationTest {
 
@@ -96,11 +100,11 @@ class LambdaIntegrationTest {
         request.setConsoles(new HashSet<>());
 
         // WHEN
-        AmazonDynamoDBException exception = assertThrows(AmazonDynamoDBException.class, () -> videoGameService.addVideoGame(request));
+        InvalidGameException exception = assertThrows(InvalidGameException.class, () -> videoGameService.addVideoGame(request));
         System.out.println("Exception message: " + exception.getMessage());
 
         // THEN
-        assertTrue(exception.getMessage().contains("An string set  may not be empty"), "The error message should contain the substring");
+        assertEquals("A game must list at least one console", exception.getMessage());
         System.out.println("Game is invalid");
     }
 
@@ -131,7 +135,7 @@ class LambdaIntegrationTest {
         InvalidGameException exception = assertThrows(InvalidGameException.class, () -> videoGameService.getVideoGame(invalidGameName));
 
         // THEN
-        assertEquals("Request must contain a valid video game name", exception.getMessage(), "The error message should match");
+        assertEquals("Game with name " + invalidGameName + " not found", exception.getMessage(), "The error message should match");
         System.out.println("Invalid game");
     }
 
@@ -242,7 +246,7 @@ class LambdaIntegrationTest {
 
         // THEN
         assertNotNull(exception, "An exception should be thrown");
-        assertEquals("The video game does not exist on any console", exception.getMessage(), "The error message should match");
+        assertEquals("Game with name " + nonExistentGameName + " not found", exception.getMessage(), "The error message should match");
         System.out.println("Could not delete invalid game: " + nonExistentGameName);
     }
 

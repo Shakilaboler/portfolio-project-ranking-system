@@ -1,7 +1,7 @@
 #!/bin/bash
 failures=0
 trap 'failures=$((failures+1))' ERR
-./gradlew run-integration-tests
+./gradlew integrationTest
 if ((failures == 0)); then
   echo "Success"
 else
