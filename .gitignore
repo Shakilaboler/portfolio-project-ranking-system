@@ -27,3 +27,8 @@ bin
 /aws.xml
 
 lambda-service-development.yml
+
+# macOS and SAM build output
+.DS_Store
+.aws-sam/
+annotation-generated-src/

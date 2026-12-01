@@ -114,7 +114,7 @@ Resources:
     Properties:
       CodeUri: s3://capstone-acetaiji108-artifacts/d9991a2085c3f9578dc37e5707893d1e
       Handler: com.kenzie.capstone.service.lambda.AddVideoGame
-      Runtime: java11
+      Runtime: java17
       Description: Add a videogame
       MemorySize: 512
       Timeout: 240
@@ -145,7 +145,7 @@ Resources:
     Properties:
       CodeUri: s3://capstone-acetaiji108-artifacts/d9991a2085c3f9578dc37e5707893d1e
       Handler: com.kenzie.capstone.service.lambda.DeleteVideoGame
-      Runtime: java11
+      Runtime: java17
       Description: Deletes Videogame
       MemorySize: 512
       Timeout: 240
@@ -169,7 +169,7 @@ Resources:
     Properties:
       CodeUri: s3://capstone-acetaiji108-artifacts/d9991a2085c3f9578dc37e5707893d1e
       Handler: com.kenzie.capstone.service.lambda.GetVideoGame
-      Runtime: java11
+      Runtime: java17
       Description: Retrieves Videogame
       MemorySize: 512
       Timeout: 240
@@ -193,7 +193,7 @@ Resources:
     Properties:
       CodeUri: s3://capstone-acetaiji108-artifacts/d9991a2085c3f9578dc37e5707893d1e
       Handler: com.kenzie.capstone.service.lambda.GetAllVideoGames
-      Runtime: java11
+      Runtime: java17
       Description: Retrieves All Videogames
       MemorySize: 512
       Timeout: 240
@@ -217,7 +217,7 @@ Resources:
     Properties:
       CodeUri: s3://capstone-acetaiji108-artifacts/d9991a2085c3f9578dc37e5707893d1e
       Handler: com.kenzie.capstone.service.lambda.UpdateVideoGame
-      Runtime: java11
+      Runtime: java17
       Description: Updates A Videogame
       MemorySize: 512
       Timeout: 240

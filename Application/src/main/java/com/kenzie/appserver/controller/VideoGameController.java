@@ -1,25 +1,24 @@
 package com.kenzie.appserver.controller;
 
-import com.amazonaws.Response;
 import com.kenzie.appserver.controller.model.CreateVideoGameRequest;
-import com.kenzie.appserver.controller.model.UpdateRequest;
+import com.kenzie.appserver.controller.model.UpdateVideoGameRequest;
 import com.kenzie.appserver.controller.model.VideoGameResponse;
-import com.kenzie.appserver.repositories.VideoGameRepository;
-import com.kenzie.appserver.repositories.model.VideoGameRecord;
 import com.kenzie.appserver.service.VideoGameService;
-import com.kenzie.appserver.service.model.Consoles;
-import org.apache.http.MalformedChunkCodingException;
-import org.apache.http.client.utils.URIBuilder;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Bean;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.util.UriComponentsBuilder;
 
-import java.io.UnsupportedEncodingException;
-import java.net.*;
+import java.net.URI;
 import java.util.List;
 import java.util.Optional;
+import javax.validation.Valid;
 
 @RestController
 @RequestMapping("/games")
@@ -32,50 +31,43 @@ public class VideoGameController {
 
     @GetMapping("/{name}")
     public ResponseEntity<VideoGameResponse> getGameByName(@PathVariable String name) {
-
-            VideoGameRecord videoGameRecord = videoGameService.findByName(name);
-            if (videoGameRecord == null) {
-                return ResponseEntity.notFound().build();
-            }
-            return ResponseEntity.ok(toVideoGameResponse(videoGameRecord));
+        return okOrNotFound(videoGameService.findByName(name));
     }
 
     @GetMapping("/all")
     public ResponseEntity<List<VideoGameResponse>> getAllGames() {
-        List<VideoGameResponse> videoGameResponses = videoGameService.listAllVideoGames();
-        if (videoGameResponses == null || videoGameResponses.isEmpty()) {
-            return ResponseEntity.noContent().build();
-        }
-        return ResponseEntity.ok(videoGameResponses);
+        return okOrNoContent(videoGameService.listAllVideoGames());
     }
 
     @PostMapping
-    public ResponseEntity<VideoGameResponse> addGame(@RequestBody CreateVideoGameRequest request) {
-        try {
-            VideoGameResponse videoGameResponse = videoGameService.addNewVideoGame(request);
-          String  encodedUri = URLEncoder.encode(videoGameResponse.getName(),"UTF-8");
-            return ResponseEntity.created(URI.create("/games/" + encodedUri)).body(videoGameResponse);
-        } catch (UnsupportedEncodingException e) {
-            throw new RuntimeException(e);
-        }
+    public ResponseEntity<VideoGameResponse> addGame(@Valid @RequestBody CreateVideoGameRequest request) {
+        VideoGameResponse created = videoGameService.addNewVideoGame(request);
+        URI location = UriComponentsBuilder.fromPath("/games/{name}")
+                .buildAndExpand(created.name())
+                .encode()
+                .toUri();
+        return ResponseEntity.created(location).body(created);
     }
-
 
     @PutMapping("/{name}")
-    public ResponseEntity<VideoGameResponse> updateVideoGame(@PathVariable String name, @RequestBody UpdateRequest videoGameUpdateRequest) {
-
-        VideoGameResponse videoGameResponse = videoGameService.updateVideoGame(name,videoGameUpdateRequest);
-        if (videoGameResponse == null) {
-            return ResponseEntity.notFound().build();
-        }
-        return ResponseEntity.ok(videoGameResponse);
+    public ResponseEntity<VideoGameResponse> updateVideoGame(@PathVariable String name,
+                                                             @Valid @RequestBody UpdateVideoGameRequest request) {
+        return okOrNotFound(videoGameService.updateVideoGame(name, request));
     }
 
+    @PutMapping("/{name}/upvote")
+    public ResponseEntity<VideoGameResponse> upvote(@PathVariable String name) {
+        return okOrNotFound(videoGameService.addUpvote(name));
+    }
+
+    @PutMapping("/{name}/downvote")
+    public ResponseEntity<VideoGameResponse> downvote(@PathVariable String name) {
+        return okOrNotFound(videoGameService.addDownvote(name));
+    }
 
     @DeleteMapping("/{name}")
-    public ResponseEntity<String> deleteGame(@PathVariable String name) {
-        boolean response = videoGameService.deleteVideoGame(name);
-        if (!response) {
+    public ResponseEntity<Void> deleteGame(@PathVariable String name) {
+        if (!videoGameService.deleteVideoGame(name)) {
             return ResponseEntity.notFound().build();
         }
         return ResponseEntity.noContent().build();
@@ -83,51 +75,31 @@ public class VideoGameController {
 
     @GetMapping("/leaderboard/top5")
     public ResponseEntity<List<VideoGameResponse>> getTop5Leaderboard() {
-        List<VideoGameResponse> videoGameList = videoGameService.top5RatingLeaderboard();
-        if (videoGameList == null || videoGameList.isEmpty()) {
-            return ResponseEntity.noContent().build();
-        }
-        return ResponseEntity.ok(videoGameList);
+        return okOrNoContent(videoGameService.top5RatingLeaderboard());
     }
+
     @GetMapping("/suggestion")
-    public ResponseEntity<VideoGameResponse> getSuggestion(){
-       VideoGameResponse response = videoGameService.gamingSuggestion();
-       if (response == null){
-           return ResponseEntity.noContent().build();
-       }
-        return ResponseEntity.ok(response);
+    public ResponseEntity<VideoGameResponse> getSuggestion() {
+        return videoGameService.gamingSuggestion()
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     @GetMapping("/leaderboard/lowToHigh")
-    public ResponseEntity<List<VideoGameResponse>> getlowestToHighLeaderboard() {
-        List<VideoGameResponse> videoGameList = videoGameService.allGamesLowestToHighest();
-        if (videoGameList == null || videoGameList.isEmpty()) {
-            return ResponseEntity.noContent().build();
-        }
-        return ResponseEntity.ok(videoGameList);
+    public ResponseEntity<List<VideoGameResponse>> getLowestToHighestLeaderboard() {
+        return okOrNoContent(videoGameService.allGamesLowestToHighest());
     }
+
     @GetMapping("/leaderboard/highToLow")
-    public ResponseEntity<List<VideoGameResponse>> getHighestToLowest() {
-        List<VideoGameResponse> videoGameList = videoGameService.allGamesHighestToLowest();
-        if (videoGameList == null || videoGameList.isEmpty()) {
-            return ResponseEntity.noContent().build();
-        }
-        return ResponseEntity.ok(videoGameList);
-    }
-    private VideoGameResponse toVideoGameResponse(VideoGameRecord record){
-        if (record == null){
-            return null;
-        }
-        VideoGameResponse videoGameResponse = new VideoGameResponse();
-        videoGameResponse.setConsoles(record.getConsoles());
-        videoGameResponse.setName(record.getName());
-        videoGameResponse.setDescription(record.getDescription());
-        videoGameResponse.setDownwardVote(record.getDownwardVote());
-        videoGameResponse.setTotalVote(record.getTotalVote());
-        videoGameResponse.setUpwardVote(record.getUpwardVote());
-        videoGameResponse.setImage(record.getImage());
-        return videoGameResponse;
+    public ResponseEntity<List<VideoGameResponse>> getHighestToLowestLeaderboard() {
+        return okOrNoContent(videoGameService.allGamesHighestToLowest());
     }
 
+    private static <T> ResponseEntity<T> okOrNotFound(Optional<T> body) {
+        return body.map(ResponseEntity::ok).orElseGet(() -> ResponseEntity.notFound().build());
+    }
 
+    private static <T> ResponseEntity<List<T>> okOrNoContent(List<T> list) {
+        return list.isEmpty() ? ResponseEntity.noContent().build() : ResponseEntity.ok(list);
+    }
 }

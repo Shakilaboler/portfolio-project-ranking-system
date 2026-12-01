@@ -1,10 +1,10 @@
 package com.kenzie.capstone.service.model;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 import java.util.Set;
 
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class VideoGameResponse {
 
 

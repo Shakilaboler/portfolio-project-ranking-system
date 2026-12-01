@@ -2,130 +2,138 @@ package com.kenzie.capstone.service;
 
 import com.kenzie.capstone.service.converter.VideoGameConverter;
 import com.kenzie.capstone.service.dao.VideoGameDao;
+import com.kenzie.capstone.service.exceptions.GameNotFoundException;
 import com.kenzie.capstone.service.exceptions.InvalidGameException;
 import com.kenzie.capstone.service.model.VideoGameRecord;
 import com.kenzie.capstone.service.model.VideoGameRequest;
 import com.kenzie.capstone.service.model.VideoGameResponse;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 
-import javax.inject.Inject;
-import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import javax.inject.Inject;
 
+/**
+ * Business rules for the video game Lambda functions.
+ */
 public class VideoGameService {
-    private VideoGameDao videoGameDao;
-    static final Logger log = LogManager.getLogger();
+    private final VideoGameDao videoGameDao;
+
     @Inject
-    public VideoGameService(VideoGameDao videoGameDao){
+    public VideoGameService(VideoGameDao videoGameDao) {
         this.videoGameDao = videoGameDao;
     }
-    public List<VideoGameResponse> getAllVideoGames(){
-        List<VideoGameResponse> videoGameResponsesList = new ArrayList<>();
-       List<VideoGameRecord> videoGameRecords = videoGameDao.getAllGames();
-       for(VideoGameRecord record : videoGameRecords){
-       videoGameResponsesList.add(VideoGameConverter.fromRecordToResponse(record));
-       }
-       return videoGameResponsesList;
+
+    public List<VideoGameResponse> getAllVideoGames() {
+        return videoGameDao.getAllGames().stream()
+                .map(VideoGameConverter::fromRecordToResponse)
+                .toList();
     }
 
-    public VideoGameResponse getVideoGame(String name){
-        log.info("before dao " + name);
-        VideoGameRecord record = videoGameDao.findByName(name);
-        log.info(record);
-        if(record == null){
-            throw new InvalidGameException("Request must contain a valid video game name");
+    public VideoGameResponse getVideoGame(String name) {
+        String gameName = requireName(name);
+        VideoGameRecord record = videoGameDao.findByName(gameName);
+        if (record == null) {
+            throw new GameNotFoundException(gameName);
         }
         return VideoGameConverter.fromRecordToResponse(record);
     }
 
-    public VideoGameResponse addVideoGame(VideoGameRequest request){
+    public VideoGameResponse addVideoGame(VideoGameRequest request) {
         if (request == null) {
-            throw new InvalidGameException("Request must contain a valid information");
+            throw new InvalidGameException("Request must contain valid game information");
         }
+        String gameName = requireName(request.getName());
+        requireText(request.getDescription(), "Description");
+        Set<String> consoles = requireConsoles(request.getConsoles());
+        requireVotes(request.getUpwardVote(), request.getDownwardVote());
+
         VideoGameRecord record = VideoGameConverter.fromRequestToRecord(request);
+        record.setName(gameName);
+        record.setConsoles(consoles);
+        record.setTotalVote(record.getUpwardVote() + record.getDownwardVote());
         videoGameDao.addVideoGame(record);
         return VideoGameConverter.fromRecordToResponse(record);
     }
 
-    public VideoGameResponse updateVideoGame(VideoGameRequest request) {
-        log.info("starting the update method");
-//        if (request == null || request.getName() == null) {
-//            throw new InvalidGameException("Request must contain a valid game ID and information to update");
-//        }
-        log.info("after the InvalidGameException");
-
-        VideoGameRecord existingRecord = videoGameDao.findByName(request.getName());
-        log.info(existingRecord + " after the findbyName method");
-        if (existingRecord == null) {
-            throw new InvalidGameException("Game with name " + request.getName() + " not found");
+    /**
+     * Updates the game named {@code name}. Text fields left null in the request keep
+     * their stored value. The total vote count is always up votes plus down votes.
+     */
+    public VideoGameResponse updateVideoGame(String name, VideoGameRequest request) {
+        if (request == null) {
+            throw new InvalidGameException("Request must contain information to update");
         }
-        log.info("After InvalidGameException");
-
-        // Update fields in the existing record based on the fields in the request
-        if (request.getName() != null) {
-            existingRecord.setName(request.getName());
+        String gameName = requireName(name != null ? name : request.getName());
+        VideoGameRecord existing = videoGameDao.findByName(gameName);
+        if (existing == null) {
+            throw new GameNotFoundException(gameName);
         }
-        log.info(request.getName());
+
         if (request.getDescription() != null) {
-            existingRecord.setDescription(request.getDescription());
+            existing.setDescription(requireText(request.getDescription(), "Description"));
         }
-        log.info(request.getDescription());
         if (request.getConsoles() != null) {
-            existingRecord.setConsoles(request.getConsoles());
+            existing.setConsoles(requireConsoles(request.getConsoles()));
         }
-        log.info(request.getConsoles());
         if (request.getImage() != null) {
-            existingRecord.setImage(request.getImage());
+            existing.setImage(request.getImage());
         }
-        log.info(request.getImage());
-        existingRecord.setName(request.getName());
-        existingRecord.setDescription(request.getDescription());
-        existingRecord.setConsoles(request.getConsoles());
-        existingRecord.setImage(request.getImage());
-        existingRecord.setUpwardVote(request.getUpwardVote());
-        existingRecord.setDownwardVote(request.getDownwardVote());
-        existingRecord.setTotalVote(request.getTotalVote());
-        log.info("updated Record " + existingRecord);
-        // Save the updated record to the database
-       VideoGameRecord record = videoGameDao.updateVideoGame(existingRecord);
-       log.info("called the dao method " + record);
+        requireVotes(request.getUpwardVote(), request.getDownwardVote());
+        existing.setUpwardVote(request.getUpwardVote());
+        existing.setDownwardVote(request.getDownwardVote());
+        existing.setTotalVote(request.getUpwardVote() + request.getDownwardVote());
 
-        return VideoGameConverter.fromRecordToResponse(record);
+        return VideoGameConverter.fromRecordToResponse(videoGameDao.updateVideoGame(existing));
     }
 
+    /** Update for callers that send the name inside the request body. */
+    public VideoGameResponse updateVideoGame(VideoGameRequest request) {
+        return updateVideoGame(request == null ? null : request.getName(), request);
+    }
 
+    public boolean deleteVideoGame(String name) {
+        String gameName = requireName(name);
+        VideoGameRecord record = videoGameDao.findByName(gameName);
+        if (record == null) {
+            throw new GameNotFoundException(gameName);
+        }
+        return videoGameDao.deleteVideoGame(record);
+    }
 
-//    public VideoGameResponse addUpvote(VideoGameRequest request){
-//     //  VideoGameRecord record = videoGameDao.findByName(name);
-//        if (request == null) {
-//            throw new InvalidGameException("Request must contain a valid information");
-//        }
-//        VideoGameRecord record = VideoGameConverter.fromRequestToRecord(request);
-//        videoGameDao.addVideoGame(record);
-//        return VideoGameConverter.fromRecordToResponse(record);
-//    }
-
-    public boolean deleteVideoGame(String videoGameName){
-        if (videoGameName == null || videoGameName.trim().isEmpty()) {
+    private static String requireName(String name) {
+        if (name == null || name.isBlank()) {
             throw new InvalidGameException("Request must contain a valid video game name");
         }
-        VideoGameRecord record = videoGameDao.findByName(videoGameName);
-        if(record == null) {
-            throw new InvalidGameException("The video game does not exist on any console");
-        } else if (record.getConsoles() == null || record.getConsoles().isEmpty()){
-            throw new InvalidGameException("The video game does not exist on any console");
-        }
-        boolean deleted = videoGameDao.deleteVideoGame(record);
-        if(!deleted){
-            return false;
-        }
-        return deleted;
+        return name.trim();
     }
 
+    private static String requireText(String value, String field) {
+        if (value == null || value.isBlank()) {
+            throw new InvalidGameException(field + " must not be blank");
+        }
+        return value;
+    }
 
+    private static Set<String> requireConsoles(Set<String> consoles) {
+        // DynamoDB rejects an empty string set, so check it here with a clear message.
+        Set<String> cleaned = new HashSet<>();
+        if (consoles != null) {
+            for (String console : consoles) {
+                if (console != null && !console.isBlank()) {
+                    cleaned.add(console.trim());
+                }
+            }
+        }
+        if (cleaned.isEmpty()) {
+            throw new InvalidGameException("A game must list at least one console");
+        }
+        return cleaned;
+    }
 
-
-
-
+    private static void requireVotes(int upwardVote, int downwardVote) {
+        if (upwardVote < 0 || downwardVote < 0) {
+            throw new InvalidGameException("Vote counts cannot be negative");
+        }
+    }
 }

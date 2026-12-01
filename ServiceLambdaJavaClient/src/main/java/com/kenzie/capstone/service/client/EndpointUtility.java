@@ -3,147 +3,130 @@ package com.kenzie.capstone.service.client;
 import com.amazonaws.services.apigateway.AmazonApiGateway;
 import com.amazonaws.services.apigateway.AmazonApiGatewayClientBuilder;
 import com.amazonaws.services.apigateway.model.GetRestApisRequest;
-import com.amazonaws.services.apigateway.model.GetRestApisResult;
 import com.amazonaws.services.apigateway.model.RestApi;
 
-import java.io.*;
-
+import java.io.BufferedReader;
+import java.io.FileNotFoundException;
+import java.io.FileReader;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-
-import java.util.ArrayList;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-
+/**
+ * Sends HTTP requests to the deployed Lambda API.
+ *
+ * <p>The base URL comes from the {@code VIDEO_GAME_API_URL} environment variable when it is set.
+ * Otherwise it is looked up once in API Gateway by stack name and then reused.
+ */
 public class EndpointUtility {
-    private String apiEndpoint;
+    private static final Pattern ENV_VAR = Pattern.compile("\\$\\{(\\w+)\\}|\\$(\\w+)");
+    private static volatile String cachedApiEndpoint;
 
-    public EndpointUtility() {
-        this.apiEndpoint = getApiEndpint();
-    }
-    
-    /*
-     * Returns input string with environment variable references expanded, e.g. $SOME_VAR or ${SOME_VAR}
-     *
-     * Gratefully adapted from Tim Lewis's answer on
-     * https://stackoverflow.com/questions/2263929/regarding-application-properties-file-and-environment-variable
-     */
-    public static String resolveEnvVars(Map<String,String> envVars, String input) {
-        if (null == input) {
-            return null;
+    private final HttpClient client = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .build();
+
+    /** Status code and body of one HTTP call. */
+    public record HttpResult(int statusCode, String body) {
+        public boolean isSuccess() {
+            return statusCode >= 200 && statusCode < 300;
         }
-        // match ${ENV_VAR_NAME} or $ENV_VAR_NAME
-        Pattern p = Pattern.compile("\\$\\{(\\w+)\\}|\\$(\\w+)");
-        Matcher m = p.matcher(input); // get a matcher object
-        StringBuffer sb = new StringBuffer();
-        while (m.find()) {
-            String envVarName = null == m.group(1) ? m.group(2) : m.group(1);
-            String envVarValue = envVars.get(envVarName);
-            if (envVarValue == null) {
-                throw new RuntimeException("Environment variable " + envVarName +
-                        " expected but not found or is null. Please set variable to a non-null value.");
-            }
-            //how the shell works natively
-            //m.appendReplacement(sb, null == envVarValue ? "" : envVarValue);
-            m.appendReplacement(sb,envVarValue);
-        }
-        m.appendTail(sb);
-        return sb.toString();
     }
 
-    /*
-     * Reads a line expecting an environment variable and resolves it if found.
-     * If no environment variable is found, the line is skipped
-     */
-    public static Map<String,String> computeEnvVar(Map<String,String> envVars, String line){
-        String[] parts = line.trim().split("\\s+");
-
-        Map<String,String> newVars = new HashMap<>(envVars);
-
-        if (parts.length > 1) {
-            String[] var = parts[1].split("=");
-
-            if (var.length > 1) {
-                String varName = var[0];
-                String initVarValue = var[1];
-
-                String varValue = resolveEnvVars(envVars,initVarValue);
-                newVars.put(varName,varValue);
-            }
-        }
-
-        return newVars;
+    /** URL-encodes one path segment. Spaces become %20, not +. */
+    public static String encodePathSegment(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
-    /*
-     * Finds the file from the relative path provided (relative to the project root)
-     * and returns a copy of the map of environment variables with the ones found in the file added.
-     *
-     * Throws an IllegalArgumentException if the given file is not found.
-     */
-    public static Map<String,String> getEnvVariablesFromFile(Map<String, String> envVars, List<String> pathFromProjectRoot, String filename){
-        Path rootDir = Paths.get(".").normalize().toAbsolutePath().getParent();
+    public HttpResult get(String endpoint) {
+        return send(HttpRequest.newBuilder(uri(endpoint)).GET());
+    }
 
-        Path path = rootDir;
-        for (String pathPart : pathFromProjectRoot) {
-            path = path.resolve(pathPart);
-        }
-        path = path.normalize().resolve(filename);
+    public HttpResult post(String endpoint, String data) {
+        return send(HttpRequest.newBuilder(uri(endpoint))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(data)));
+    }
 
+    public HttpResult put(String endpoint, String data) {
+        return send(HttpRequest.newBuilder(uri(endpoint))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(data)));
+    }
 
-        BufferedReader reader;
+    public HttpResult delete(String endpoint) {
+        return send(HttpRequest.newBuilder(uri(endpoint)).DELETE());
+    }
 
-        Map<String,String> newEnvVars = new HashMap<>(envVars);
+    private URI uri(String endpoint) {
+        return URI.create(getApiEndpoint() + endpoint);
+    }
 
+    private HttpResult send(HttpRequest.Builder builder) {
+        HttpRequest request = builder
+                .header("Accept", "application/json")
+                .timeout(Duration.ofSeconds(30))
+                .build();
         try {
-            reader = new BufferedReader(new FileReader(path.toFile()));
-            String line = reader.readLine();
-
-            while (line != null) {
-
-                if (line.startsWith("export ")) {
-                    newEnvVars = computeEnvVar(newEnvVars, line);
-                }
-
-                line = reader.readLine();
-            }
-
-            reader.close();
-        } catch (FileNotFoundException e) {
-            throw new IllegalArgumentException("File " + path.toString() + " not found.", e);
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            return new HttpResult(response.statusCode(), response.body());
         } catch (IOException e) {
-            e.printStackTrace();
+            throw new ApiGatewayException("Could not reach the video game API: " + e.getMessage(), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ApiGatewayException("Interrupted while calling the video game API", e);
         }
-
-
-        return newEnvVars;
     }
 
-    /*
-     * Parses the setupEnvironment.sh file for all environment variables set within. Resolves using
-     * the environment variables set in System.getenv() and any variables in the file in found order.
-     * Since the file is at the root of the project, the path from the root is empty
-     */
-    public static String getEnvVarFromFile(String envVarName){
-        Map<String,String> envVars = System.getenv();
-        List<String> pathToFile = new ArrayList<>();
-        String filename = "setupEnvironment.sh";
-
-        envVars = getEnvVariablesFromFile(envVars,pathToFile,filename);
-
-        return envVars.get(envVarName);
+    /** Base URL of the API, ending with a slash. */
+    public static String getApiEndpoint() {
+        String fromEnv = System.getenv("VIDEO_GAME_API_URL");
+        if (fromEnv != null && !fromEnv.isBlank()) {
+            return fromEnv.endsWith("/") ? fromEnv : fromEnv + "/";
+        }
+        String endpoint = cachedApiEndpoint;
+        if (endpoint == null) {
+            synchronized (EndpointUtility.class) {
+                if (cachedApiEndpoint == null) {
+                    cachedApiEndpoint = lookUpApiEndpoint();
+                }
+                endpoint = cachedApiEndpoint;
+            }
+        }
+        return endpoint;
     }
 
+    private static String lookUpApiEndpoint() {
+        String region = System.getenv("AWS_REGION");
+        if (region == null) {
+            region = "us-east-1";
+        }
+        String deploymentName = getStackName();
+
+        AmazonApiGateway apiGatewayClient = AmazonApiGatewayClientBuilder.defaultClient();
+        List<RestApi> apis = apiGatewayClient.getRestApis(new GetRestApisRequest().withLimit(500)).getItems();
+        String endpointId = apis.stream()
+                .filter(api -> deploymentName.equals(api.getName()))
+                .map(RestApi::getId)
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Could not locate the API Gateway endpoint. Make sure that your API is deployed "
+                                + "and that your AWS credentials are valid."));
+        return "https://" + endpointId + ".execute-api." + region + ".amazonaws.com/Prod/";
+    }
 
     public static String getStackName() {
         String deploymentName = System.getenv("CAPSTONE_SERVICE_STACK_DEV");
@@ -157,145 +140,78 @@ public class EndpointUtility {
             deploymentName = getEnvVarFromFile("CAPSTONE_SERVICE_STACK_DEV");
         }
         if (deploymentName == null) {
-            throw new IllegalArgumentException("Could not find the deployment name in environment variables.  Make sure that you have set up your environment variables using the setupEnvironment.sh script.");
+            throw new IllegalArgumentException("Could not find the deployment name in environment variables. "
+                    + "Make sure that you have set up your environment variables using the setupEnvironment.sh script.");
         }
         return deploymentName;
     }
 
-    public static String getApiEndpint() {
-        String region = System.getenv("AWS_REGION");
-        if (region == null) {
-            region = "us-east-1";
+    /**
+     * Returns the input with environment variable references expanded, for example $SOME_VAR or ${SOME_VAR}.
+     */
+    public static String resolveEnvVars(Map<String, String> envVars, String input) {
+        if (input == null) {
+            return null;
         }
-
-        String deploymentName = getStackName();
-
-        AmazonApiGateway apiGatewayClient = AmazonApiGatewayClientBuilder.defaultClient();
-        GetRestApisRequest request = new GetRestApisRequest();
-        request.setLimit(500);
-        GetRestApisResult result = apiGatewayClient.getRestApis(request);
-
-        String endpointId = null;
-        for (RestApi restApi : result.getItems()) {
-            if (restApi.getName().equals(deploymentName)) {
-                endpointId = restApi.getId();
-                break;
+        Matcher m = ENV_VAR.matcher(input);
+        StringBuilder sb = new StringBuilder();
+        while (m.find()) {
+            String envVarName = m.group(1) == null ? m.group(2) : m.group(1);
+            String envVarValue = envVars.get(envVarName);
+            if (envVarValue == null) {
+                throw new IllegalStateException("Environment variable " + envVarName
+                        + " expected but not found or is null. Please set variable to a non-null value.");
             }
+            m.appendReplacement(sb, Matcher.quoteReplacement(envVarValue));
         }
-        if (endpointId == null) {
-            throw new IllegalArgumentException("Could not locate the API Gateway endpoint.  Make sure that your API is deployed and that your AWS credentials are valid.");
-        }
-
-        return "https://" + endpointId + ".execute-api." + region + ".amazonaws.com/Prod/";
+        m.appendTail(sb);
+        return sb.toString();
     }
 
-    public String postEndpoint(String endpoint, String data) {
-        String api = getApiEndpint();
-
-        String url = api + endpoint;
-
-        HttpClient client = HttpClient.newHttpClient();
-        URI uri = URI.create(url);
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(uri)
-                .header("Accept", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(data))
-                .build();
-        try {
-            HttpResponse<String> httpResponse = client.send(request, HttpResponse.BodyHandlers.ofString());
-
-            int statusCode = httpResponse.statusCode();
-            System.out.println(statusCode);
-            if (statusCode == 200 || statusCode == 201 || statusCode == 202 || statusCode == 203 || statusCode == 204 || statusCode == 205) {
-                return httpResponse.body();
-            } else {
-                throw new ApiGatewayException("GET request failed: " + statusCode + " status code received");
+    /** Reads one "export NAME=value" line and returns a copy of the map with it added. */
+    public static Map<String, String> computeEnvVar(Map<String, String> envVars, String line) {
+        String[] parts = line.trim().split("\\s+");
+        Map<String, String> newVars = new HashMap<>(envVars);
+        if (parts.length > 1) {
+            String[] var = parts[1].split("=", 2);
+            if (var.length > 1) {
+                newVars.put(var[0], resolveEnvVars(envVars, var[1]));
             }
-        } catch (IOException | InterruptedException e) {
-            return e.getMessage();
         }
+        return newVars;
     }
 
+    /**
+     * Reads the export lines of a file found relative to the project root.
+     * Throws IllegalArgumentException if the file is not found.
+     */
+    public static Map<String, String> getEnvVariablesFromFile(Map<String, String> envVars,
+                                                              List<String> pathFromProjectRoot,
+                                                              String filename) {
+        Path path = Paths.get(".").normalize().toAbsolutePath().getParent();
+        for (String pathPart : pathFromProjectRoot) {
+            path = path.resolve(pathPart);
+        }
+        path = path.normalize().resolve(filename);
 
-    public String getEndpoint(String endpoint) {
-        String api = getApiEndpint();
-
-        String url = api + endpoint;
-
-
-        HttpClient client = HttpClient.newHttpClient();
-        URI uri = URI.create(url);
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(uri)
-                .header("Accept", "application/json")
-                .GET()
-                .build();
-        try {
-            HttpResponse<String> httpResponse = client.send(request, HttpResponse.BodyHandlers.ofString());
-
-            int statusCode = httpResponse.statusCode();
-            if (statusCode == 200) {
-                return httpResponse.body();
-            } else {
-                throw new ApiGatewayException("GET request failed: " + statusCode + " status code received");
+        Map<String, String> newEnvVars = new HashMap<>(envVars);
+        try (BufferedReader reader = new BufferedReader(new FileReader(path.toFile(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.startsWith("export ")) {
+                    newEnvVars = computeEnvVar(newEnvVars, line);
+                }
             }
-        } catch (IOException | InterruptedException e) {
-            return e.getMessage();
+        } catch (FileNotFoundException e) {
+            throw new IllegalArgumentException("File " + path + " not found.", e);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
-    }
-    public String putEndpoint(String endpoint, String data) {
-        String api = getApiEndpint();
-        String  encodedUri ="";
-        try {
-             encodedUri = URLEncoder.encode(endpoint,"UTF-8");
-        } catch (UnsupportedEncodingException e) {
-            throw new RuntimeException(e);
-        }
-        String url = api + encodedUri;
-
-        HttpClient client = HttpClient.newHttpClient();
-        URI uri = URI.create(url);
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(uri)
-                .header("Accept", "application/json")
-                .PUT(HttpRequest.BodyPublishers.ofString(data))
-                .build();
-        try {
-            HttpResponse<String> httpResponse = client.send(request, HttpResponse.BodyHandlers.ofString());
-
-            int statusCode = httpResponse.statusCode();
-            if (statusCode == 200 || statusCode == 201 || statusCode == 202 || statusCode == 203 || statusCode == 204 || statusCode == 205) {
-                return httpResponse.body();
-            } else {
-                throw new ApiGatewayException("PUT request failed: " + statusCode + " status code received");
-            }
-        } catch (IOException | InterruptedException e) {
-            return e.getMessage();
-        }
+        return newEnvVars;
     }
 
+    /** Looks up one variable from setupEnvironment.sh at the project root. */
+    public static String getEnvVarFromFile(String envVarName) {
+        return getEnvVariablesFromFile(System.getenv(), List.of(), "setupEnvironment.sh").get(envVarName);
+    }
 }
-//    public String putEndpoint(String endpoint, String data) {
-//        String api = getApiEndpint();
-//        String url = api + endpoint;
-//
-//        HttpClient client = HttpClient.newHttpClient();
-//        URI uri = URI.create(url);
-//        HttpRequest request = HttpRequest.newBuilder()
-//                .uri(uri)
-//                .header("Accept", "application/json")
-//                .PUT(HttpRequest.BodyPublishers.ofString(data))
-//                .build();
-//        try {
-//            HttpResponse<String> httpResponse = client.send(request, HttpResponse.BodyHandlers.ofString());
-//
-//            int statusCode = httpResponse.statusCode();
-//            if (statusCode == 200) {
-//                return httpResponse.body();
-//            } else {
-//                throw new ApiGatewayException("GET request failed: " + statusCode + " status code received");
-//            }
-//        } catch (IOException | InterruptedException e) {
-//            return e.getMessage();
-//        }
-//    }
